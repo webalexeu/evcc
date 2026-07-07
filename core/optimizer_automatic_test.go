@@ -617,7 +617,7 @@ func TestBatteryModeUnmodelledCharging(t *testing.T) {
 		site.setSuggestions(map[string]types.Suggestion{
 			batteryKey("bat"): {Action: tc.suggestion.String()},
 		})
-		assert.Equal(t, tc.res, site.requiredBatteryMode(false, false, rate), tc.suggestion.String())
+		assert.Equal(t, tc.res, site.requiredBatteryMode(false, false, rate, 0), tc.suggestion.String())
 	}
 }
 
@@ -663,7 +663,7 @@ func TestBatteryModeFixedDemandModelled(t *testing.T) {
 			batteryKey("bat"): {Action: api.BatteryDischarge.String()},
 		})
 
-		assert.Equal(t, tc.res, site.requiredBatteryMode(false, false, rate), tc.name)
+		assert.Equal(t, tc.res, site.requiredBatteryMode(false, false, rate, 0), tc.name)
 	}
 }
 
