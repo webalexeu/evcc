@@ -55,10 +55,9 @@ var _ site.API = (*Site)(nil)
 
 // Site is the main configuration container. A site can host multiple loadpoints.
 type Site struct {
-	valueChan         chan<- util.Param      // client push messages
-	pushChan          chan<- messenger.Event // notification events
-	lpUpdateChan      chan *Loadpoint
-	batteryReplanChan chan struct{} // fast loop requests an out-of-band battery re-decision (direction flip)
+	valueChan    chan<- util.Param      // client push messages
+	pushChan     chan<- messenger.Event // notification events
+	lpUpdateChan chan *Loadpoint
 
 	sync.RWMutex
 	log *util.Logger
@@ -108,9 +107,13 @@ type Site struct {
 	batteryChargeActive       []string             // sticky selection: names of batteries currently in the charge tier
 	batteryDischargeActive    []string             // sticky selection: names of batteries currently in the discharge tier
 	batteryStopped            map[string]int       // ticks since stop was last sent per battery; skips redundant re-stops
-	batteryPlanMu             sync.Mutex           // guards batteryPlan and serializes main loop battery section vs fast loop
-	batteryPlan               *batteryControlPlan  // contract between main loop (writes) and fast loop (adjusts)
-	batteryLastDirection      batteryPlanDirection // direction of the previous solar control tick; direction changes force fresh power commands
+	batteryPlanMu             sync.Mutex           // guards batterySnapshot and serializes snapshot build vs fast loop
+	batterySnapshot           *batterySnapshot     // main loop → fast loop contract (SoC/limits/caps + config, no power)
+	batteryFastDirection      batteryPlanDirection // direction the fast loop is currently committed to
+	batteryLastGrid           float64              // fast loop meter guard: previous grid reading
+	batteryLastBatt           float64              // fast loop meter guard: previous total battery reading
+	batteryGuardValid         bool                 // fast loop meter guard: previous readings are valid
+	batteryFlipSince          time.Time            // fast loop: when the opposite direction first became wanted
 
 	// grid settings
 	gridExportLimit float64 // static grid export power limit in W, 0 = disabled
@@ -138,10 +141,8 @@ type Site struct {
 	batteryModeExternal      api.BatteryMode            // Battery mode (external, runtime only, not persisted)
 	batteryModeExternalTimer time.Time                  // Battery mode timer for external control
 	batteryModeApplied       map[string]api.BatteryMode // Battery mode last applied per battery meter
-	lastFlexiblePower        float64                    // last PV-mode charge flexibility, reused by out-of-band battery replan
-	lastTotalChargePower     float64                    // last total loadpoint charge power, reused by out-of-band battery replan
-	lastBatteryFlipRequest   time.Time                  // last fast-loop flip poke; adaptive spacing to bound direction thrash
-	batteryFlipBackoff       time.Duration              // current minimum spacing between flip pokes; grows on rapid re-flips, resets when calm
+	lastBatteryFlipRequest   time.Time                  // fast loop: last direction flip; adaptive spacing to bound thrash
+	batteryFlipBackoff       time.Duration              // fast loop: current minimum spacing between flips; grows on rapid re-flips, resets when calm
 
 	optimizer optimizerState // optimizer runs, cached results and suggestions
 
@@ -1463,21 +1464,11 @@ func (site *Site) update(lp updater) {
 		lp = nil
 	}
 
-	// captured for battery solar control; sitePowerValid is false on failed meter read,
-	// so the solar control tick below is skipped
-	var latestSitePower, latestFlexiblePower float64
-	var sitePowerValid bool
-
 	if err == nil {
-		latestSitePower, sitePowerValid, latestFlexiblePower = site.updatePower(lp, state, totalChargePower, consumption, feedin)
+		site.updatePower(lp, state, totalChargePower, consumption, feedin)
 	}
 
-	// cache loadpoint-derived scalars so an out-of-band battery replan can reuse them
-	// without re-running the loadpoint cycle (see replanBattery)
-	site.lastFlexiblePower = latestFlexiblePower
-	site.lastTotalChargePower = totalChargePower
-
-	site.updateBatterySolarPower(rate, latestSitePower, sitePowerValid)
+	site.updateBatterySolarPower(batteryGridChargeActive, rate)
 
 	// re-evaluate against the updated loadpoint state
 	site.publishSuggestions()
@@ -1489,10 +1480,8 @@ func (site *Site) update(lp updater) {
 }
 
 // updatePower calculates the site power balance and updates the given loadpoint.
-// Returns the site power for battery solar control (valid unless the meter read
-// failed) and the flexible power reserved for the loadpoint, cached by the caller
-// for an out-of-band battery replan (see replanBattery).
-func (site *Site) updatePower(lp updater, state siteState, totalChargePower float64, consumption, feedin api.Rates) (float64, bool, float64) {
+// Returns the site power for battery solar control, valid unless the meter read failed.
+func (site *Site) updatePower(lp updater, state siteState, totalChargePower float64, consumption, feedin api.Rates) (float64, bool) {
 	// prioritize if possible
 	var flexiblePower float64
 	if lp != nil && loadpoint.SurplusFlexible(lp) {
@@ -1541,7 +1530,7 @@ func (site *Site) updatePower(lp updater, state siteState, totalChargePower floa
 		go telemetry.UpdateChargeProgress(site.log, totalChargePower, greenShareLoadpoints, len(site.activeLoadpoints()))
 	}
 
-	return res.power, true, flexiblePower
+	return res.power, true
 }
 
 // currentRate returns the rate for the current time, warning if the rates don't cover it
@@ -1562,28 +1551,6 @@ func (site *Site) currentRate(rates api.Rates) api.Rate {
 	site.log.WARN.Println("planner:", msg)
 
 	return rate
-}
-
-// replanBattery re-runs only the battery direction decision with fresh meter
-// readings, without re-running the loadpoint cycle. Triggered out-of-band by the
-// fast loop when it detects a charge<->discharge crossing, so a direction flip does
-// not wait for the next scheduled tick. Reuses the last loadpoint-derived scalars
-// (flexiblePower is irrelevant unless an EV charges in PV mode; totalChargePower is
-// unused when grid and PV meters are present) and the last measured state instead of
-// re-reading meters. Runs in the Run goroutine, so it never overlaps a scheduled update.
-func (site *Site) replanBattery() {
-	consumption, err := site.tariffRates(api.TariffUsagePlanner)
-	if err != nil {
-		site.log.WARN.Println("planner:", err)
-	}
-
-	res := site.sitePower(site.state(), site.lastTotalChargePower, site.lastFlexiblePower)
-
-	rate := site.currentRate(consumption)
-	batteryGridChargeActive := site.batteryGridChargeActive(rate)
-	site.publish(keys.BatteryGridChargeActive, batteryGridChargeActive)
-	site.updateBatteryMode(batteryGridChargeActive, false, rate)
-	site.updateBatterySolarPower(rate, res.power, true)
 }
 
 // prepare publishes initial values
@@ -1672,7 +1639,6 @@ func (site *Site) Prepare(valueChan chan<- util.Param, pushChan chan<- messenger
 	}()
 
 	site.lpUpdateChan = make(chan *Loadpoint, max(1, len(site.loadpoints))) // room for every loadpoint, see requestUpdate
-	site.batteryReplanChan = make(chan struct{}, 1)                         // 1 capacity; non-blocking send coalesces requests
 
 	site.prepare()
 
@@ -1773,8 +1739,6 @@ func (site *Site) Run(stopC chan struct{}, interval time.Duration) {
 			site.update(<-loadpointChan)
 		case lp := <-site.lpUpdateChan:
 			site.update(lp.dequeued())
-		case <-site.batteryReplanChan:
-			site.replanBattery()
 		case <-stopC:
 			return
 		}
