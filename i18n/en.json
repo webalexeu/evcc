@@ -43,6 +43,7 @@
       "gridDischarge": "grid discharging",
       "holdCharge": "charge locked",
       "holdDischarge": "discharge locked",
+      "idle": "idle",
       "ofTotal": "of {total}",
       "perKWh": "per kWh",
       "power": "Power",
