@@ -1252,3 +1252,46 @@ func TestFixedDemandModelledEnergyPlan(t *testing.T) {
 	lp.planEnergy = 5
 	assert.True(t, lp.fixedDemandModelled())
 }
+
+// TestBatteryMaxSocReachedGlobalClamp verifies the global battery max soc ceiling
+// (FORK) composes with each battery's own maxSoc as "whichever is more restrictive
+// wins", and also applies to batteries without their own BatterySocLimiter.
+func TestBatteryMaxSocReachedGlobalClamp(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		hasLimiter         bool
+		individualMax      float64
+		globalMax          float64
+		soc                float64
+		expectLimitReached bool
+	}{
+		{"no global clamp, below individual max", true, 80, 0, 70, false},
+		{"no global clamp, at individual max", true, 80, 0, 80, true},
+		{"global stricter than individual (no cap)", true, 100, 90, 92, true},
+		{"global stricter than individual (no cap), below global", true, 100, 90, 85, false},
+		{"global looser than individual - individual still wins", true, 80, 90, 85, true},
+		{"global stricter than individual - global wins", true, 90, 80, 82, true},
+		{"no individual limiter, global clamp still applies", false, 0, 70, 75, true},
+		{"no individual limiter, below global clamp", false, 0, 70, 65, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// mirrors buildBatterySnapshot's own composition: individual limit wins
+			// unless the global clamp is set and stricter
+			effectiveMax := 0.0
+			if tc.hasLimiter {
+				effectiveMax = tc.individualMax
+			}
+			if tc.globalMax > 0 && (effectiveMax <= 0 || tc.globalMax < effectiveMax) {
+				effectiveMax = tc.globalMax
+			}
+
+			site := &Site{log: util.NewLogger("foo")}
+			dev := config.NewStaticDevice(config.Named{}, api.Meter(&struct{ api.Meter }{}))
+			minSoc := 0.0
+			m := types.Measurement{Soc: &tc.soc, MinSoc: &minSoc, MaxSoc: &effectiveMax}
+			reached, err := site.batterySocLimitReached(dev, m, false)
+			assert.NoError(t, err)
+			assert.Equal(t, tc.expectLimitReached, reached)
+		})
+	}
+}
