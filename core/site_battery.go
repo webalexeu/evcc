@@ -143,9 +143,7 @@ func (site *Site) updateBatteryMode(batteryGridChargeActive, batteryGridDischarg
 	site.expireBatteryModeExternal()
 
 	previous := site.batteryMode
-	// sitePower is not yet known at this point in the cycle (see updateBatterySolarPower)
-	// and unused by the mode decision below, so 0 is a safe placeholder
-	batteryMode := site.requiredBatteryMode(batteryGridChargeActive, batteryGridDischargeActive, rate, 0)
+	batteryMode := site.requiredBatteryMode(batteryGridChargeActive, batteryGridDischargeActive, rate)
 
 	// put battery into holddischarge mode when charging is active and HEMS dimmed
 	if dimmed := hems.Dimmed(site.hems); site.fromTo(batteryMode, api.BatteryCharge) && dimmed != nil && *dimmed {
@@ -328,8 +326,8 @@ func (site *Site) buildBatterySnapshot(rate api.Rate) {
 		len(snap.batteries), site.battery.Soc, chargeOffset, residual, dischargeExcluded, boostPower, snap.threshold)
 }
 
-// requiredBatteryMode determines required battery mode based on grid charge/discharge, rate, and site power
-func (site *Site) requiredBatteryMode(batteryGridChargeActive, batteryGridDischargeActive bool, rate api.Rate, sitePower float64) api.BatteryMode {
+// requiredBatteryMode determines required battery mode based on grid charge/discharge and rate
+func (site *Site) requiredBatteryMode(batteryGridChargeActive, batteryGridDischargeActive bool, rate api.Rate) api.BatteryMode {
 	var res api.BatteryMode
 	batMode := site.GetBatteryMode()
 
