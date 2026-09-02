@@ -449,14 +449,14 @@ func TestBatteryModeAutomatic(t *testing.T) {
 	})
 
 	batCon.EXPECT().SetBatteryMode(api.BatteryCharge)
-	site.updateBatteryMode(false, false, api.Rate{}, 0, true)
+	site.updateBatteryMode(false, false, api.Rate{})
 	assert.Equal(t, api.BatteryCharge, site.GetBatteryMode())
 
 	// an expired solve releases the battery
 	site.clearSuggestions()
 
 	batCon.EXPECT().SetBatteryMode(api.BatteryNormal)
-	site.updateBatteryMode(false, false, api.Rate{}, 0, true)
+	site.updateBatteryMode(false, false, api.Rate{})
 	assert.Equal(t, api.BatteryNormal, site.GetBatteryMode())
 
 	ctrl.Finish()
