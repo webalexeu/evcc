@@ -1513,8 +1513,7 @@ func (site *Site) update(lp updater) {
 }
 
 // updatePower calculates the site power balance and updates the given loadpoint.
-// Returns the site power for battery solar control, valid unless the meter read failed.
-func (site *Site) updatePower(lp updater, state siteState, totalChargePower float64, consumption, feedin api.Rates) (float64, bool) {
+func (site *Site) updatePower(lp updater, state siteState, totalChargePower float64, consumption, feedin api.Rates) {
 	// prioritize if possible
 	var flexiblePower float64
 	if lp != nil && loadpoint.SurplusFlexible(lp) {
@@ -1565,8 +1564,6 @@ func (site *Site) updatePower(lp updater, state siteState, totalChargePower floa
 	if telemetry.Enabled() && totalChargePower > standbyPower {
 		go telemetry.UpdateChargeProgress(site.log, totalChargePower, autarkyLoadpoints, len(site.activeLoadpoints()))
 	}
-
-	return res.power, true
 }
 
 // currentRate returns the rate for the current time, warning if the rates don't cover it

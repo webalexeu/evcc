@@ -687,7 +687,7 @@ func TestRequiredExternalBatteryMode(t *testing.T) {
 		site.batteryMode = tc.internal
 		site.batteryModeExternal = tc.external
 
-		mode := site.requiredBatteryMode(false, false, api.Rate{}, 0)
+		mode := site.requiredBatteryMode(false, false, api.Rate{})
 		assert.Equal(t, tc.new.String(), mode.String(), "internal mode expected %s got %s", tc.new, mode)
 	}
 }
@@ -1174,7 +1174,7 @@ func TestBatteryGridDischargeEvFastCharging(t *testing.T) {
 		loadpoints:    []*Loadpoint{lp},
 	}
 
-	res := site.requiredBatteryMode(false, true, api.Rate{}, 0)
+	res := site.requiredBatteryMode(false, true, api.Rate{})
 	assert.Equal(t, api.BatteryHoldDischarge, res, "expected discharge to be held back for a fast charging EV")
 }
 
