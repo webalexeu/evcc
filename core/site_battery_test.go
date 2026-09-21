@@ -209,6 +209,44 @@ func TestBatteryUnsupportedModeReleases(t *testing.T) {
 
 	// normal is already applied
 	assert.NoError(t, site.applyBatteryMode(api.BatteryHoldCharge))
+}
+
+// TestApplyBatteryModeContinuesAfterDeviceError guards that a mode-set error on
+// one battery does not skip the mode update for batteries later in the list
+// (issue #33916: a single flaky device left every subsequent device stuck).
+func TestApplyBatteryModeContinuesAfterDeviceError(t *testing.T) {
+	ctrl := gomock.NewController(t)
+
+	batConFailing := batteryControllerMock(ctrl)
+	batFailing := &struct {
+		api.Meter
+		api.BatteryController
+	}{
+		BatteryController: batConFailing,
+	}
+
+	batConOk := batteryControllerMock(ctrl)
+	batOk := &struct {
+		api.Meter
+		api.BatteryController
+	}{
+		BatteryController: batConOk,
+	}
+
+	site := &Site{
+		log: util.NewLogger("foo"),
+		batteryMeters: []config.Device[api.Meter]{
+			config.NewStaticDevice(config.Named{Name: "failing"}, api.Meter(batFailing)),
+			config.NewStaticDevice(config.Named{Name: "ok"}, api.Meter(batOk)),
+		},
+		batteryMode: api.BatteryNormal,
+	}
+
+	batConFailing.EXPECT().SetBatteryMode(api.BatteryHoldDischarge).Return(errors.New("modbus timeout"))
+	batConOk.EXPECT().SetBatteryMode(api.BatteryHoldDischarge).Times(1)
+
+	err := site.applyBatteryMode(api.BatteryHoldDischarge)
+	assert.Error(t, err)
 
 	ctrl.Finish()
 }
