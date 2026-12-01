@@ -321,6 +321,15 @@ export interface State {
   batteryGridDischarge?: boolean;
   /** Solar forecast is adjusted to real production data (experimental). */
   solarAdjusted?: boolean;
+  batterySolarControl?: boolean;
+  batterySolarPool?: boolean;
+  batterySolarTapering?: boolean;
+  /** Home battery is allowed to charge from solar surplus. */
+  batterySolarChargeAllowed?: boolean;
+  /** Home battery is allowed to discharge to cover load. */
+  batterySolarDischargeAllowed?: boolean;
+  batteryCalibrationCharge?: boolean;
+  batteryControlDeadBand?: number;
   /** Price or emission limit for charging the home battery from grid. */
   batteryGridChargeLimit?: number | null;
   /** Home battery is currently charged from grid. */

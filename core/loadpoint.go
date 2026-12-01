@@ -133,6 +133,7 @@ type Loadpoint struct {
 	smartFeedInPriorityLimit *float64 // prevent charging if feed-in cost is above this value
 	batteryBoost             int      // battery boost state
 	batteryBoostLimit        int      // battery boost soc limit (0-100, 100=disabled)
+	forceDim                 *bool    // manual dim override via API; nil = untouched, never overrides HEMS to undim
 
 	mode                api.ChargeMode
 	alwaysCharge        api.AlwaysCharge // smart mode: charge continuously at least at min power
@@ -1550,6 +1551,23 @@ func (lp *Loadpoint) circuitAllowsPhases(phases int, minCurrent float64) bool {
 	return true
 }
 
+// circuitAtLimit reports whether the loadpoint's circuit has no headroom left to grow
+// the current charge power or current. Checked independently of any HEMS/§14a signal:
+// the root circuit may still have capacity while this loadpoint's own branch is saturated.
+func (lp *Loadpoint) circuitAtLimit() bool {
+	if lp.circuit == nil {
+		return false
+	}
+
+	powerProbe := lp.chargePower + 1
+	if lp.circuit.ValidatePower(lp.chargePower, powerProbe) < powerProbe {
+		return true
+	}
+
+	currentProbe := lp.actualMaxChargeCurrent() + 1
+	return lp.circuit.ValidateCurrent(lp.actualMaxChargeCurrent(), currentProbe) < currentProbe
+}
+
 // fastCharging scales to 3p if available and sets maximum current
 func (lp *Loadpoint) fastCharging() error {
 	waiting, err := lp.fastChargingPhases()
@@ -2604,20 +2622,72 @@ func (lp *Loadpoint) Update(sitePower, batteryPower float64, consumption, feedin
 			return
 		}
 
-		if dim != nil {
-			active := dim.dimActive(dimmer)
+		// a manual API override and a saturated circuit both behave like additional dim
+		// signals, but forcing dim off never beats an active HEMS/§14a signal: that's a
+		// compliance constraint, not a preference. An undimmed heatpump may keep drawing
+		// power on its own judgment regardless of the offered max power, so a saturated
+		// circuit is checked independently of §14a too.
+		forced := lp.GetForceDim()
+		circuitLimited := lp.circuitAtLimit()
 
+		state := dimState{}
+		cause := "§14a"
+		if dim != nil {
+			state = *dim
+		}
+		active := state.dimActive(dimmer)
+
+		// release default from whichever extra source has an opinion when §14a
+		// itself doesn't; api is checked before circuit
+		if dim == nil {
+			switch {
+			case forced != nil:
+				active = *forced
+				cause = "api"
+			case lp.circuit != nil:
+				active = false
+				cause = "circuit"
+			}
+		}
+
+		// a saturated circuit forces dim on regardless of any softer signal above:
+		// an undimmed heatpump may keep drawing power on its own judgment despite
+		// the offered max power/current being throttled
+		if circuitLimited {
+			active = true
+			cause = "circuit"
+		}
+
+		// a manual API override to force dim on always wins the cause label last,
+		// but forcing dim off never beats an active HEMS/circuit signal above -
+		// that's a compliance constraint, not a preference
+		if forced != nil && *forced {
+			active = true
+			cause = "api"
+		}
+
+		if dim != nil || forced != nil || lp.circuit != nil {
 			// re-apply while dimmed if the limit decision changed
-			if active != dimmed || active && lp.dimApplied != *dim {
-				limit := dim.limit(dimmer)
+			if active != dimmed || active && lp.dimApplied != state {
+				// §14a's own limit (which may be 0 under group fallback) applies only
+				// when §14a is actually the one making the dimmer active; an api-forced
+				// dim always uses the dimmer's own configured residual power
+				limit := 0.0
+				if active {
+					if dim != nil && state.dimActive(dimmer) {
+						limit = state.limit(dimmer)
+					} else {
+						limit = dimPower(dimmer)
+					}
+				}
 				if err := dimmer.Dim(active, limit); err != nil {
 					lp.log.ERROR.Printf("dim: %v", err)
 					return
 				}
 
-				lp.dimApplied = *dim
+				lp.dimApplied = state
 				lp.publish(keys.Dimmed, active)
-				lp.log.INFO.Printf("§14a dim: %t (%.0fW)", active, limit)
+				lp.log.INFO.Printf("%s dim: %t (%.0fW)", cause, active, limit)
 			}
 
 			if active {
