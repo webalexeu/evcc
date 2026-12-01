@@ -244,9 +244,9 @@ If neither `dischargeTarget` nor `chargeTarget` exceeds `snap.threshold` (`stand
 
 ---
 
-## 11.1 High Load Protection — removed, see `hevc`
+## 11.1 High Load Protection — removed, see `hems`
 
-evcc previously had a `batteryHighLoadProtection` toggle here: a global override of the discharge direction gate (§3.2/§16) that discharged batteries whenever the root circuit's *worst* phase reached its configured max current, regardless of which phase a given battery was actually wired to. Removed: that global, not-truly-per-phase approximation is superseded by `hevc` (`github.com/webalex/hevc`), a standalone controller that reads per-phase grid power directly (DSMR) and forces discharge on the specific overloaded phase's own battery over Modbus, disabling `batterySolarControl` for the duration via the REST API and handing it back once clear. Do not reintroduce this toggle in evcc itself; extend `hevc` instead.
+evcc previously had a `batteryHighLoadProtection` toggle here: a global override of the discharge direction gate (§3.2/§16) that discharged batteries whenever the root circuit's *worst* phase reached its configured max current, regardless of which phase a given battery was actually wired to. Removed: that global, not-truly-per-phase approximation is superseded by `hems` (`github.com/webalex/hems`), a standalone controller that reads per-phase grid power directly (DSMR) and forces discharge on the specific overloaded phase's own battery over Modbus, disabling `batterySolarControl` for the duration via the REST API and handing it back once clear. Do not reintroduce this toggle in evcc itself; extend `hems` instead.
 
 ---
 
