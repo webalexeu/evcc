@@ -4,6 +4,7 @@ products:
     description:
       generic: Venus E Gen 3.0 (RS485 watt control)
 capabilities: ["battery-control"]
+protocols: [modbus]
 params:
   - name: usage
     choice: ["battery"]
