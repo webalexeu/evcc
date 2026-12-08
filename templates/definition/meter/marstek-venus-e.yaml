@@ -103,4 +103,58 @@ render: |
     scale: 1
     {{- end }}
   {{- include "marstek-batterymode" . }}
+  chargepower:
+    source: sequence
+    set:
+    - source: const
+      value: 21930 # RS485 Control Mode = Enabled
+      set:
+        source: modbus
+        {{- include "modbus" . | indent 6 }}
+        register:
+          address: 42000 # RS485 Control Mode
+          type: writesingle
+          decode: uint16
+    - source: const
+      value: 1 # Force Charge/Discharge = Charge
+      set:
+        source: modbus
+        {{- include "modbus" . | indent 6 }}
+        register:
+          address: 42010 # Force Charge/Discharge
+          type: writesingle
+          decode: uint16
+    - source: modbus
+      {{- include "modbus" . | indent 4 }}
+      register:
+        address: 42020 # Forcible Charge Power
+        type: writesingle
+        decode: uint16
+  dischargepower:
+    source: sequence
+    set:
+    - source: const
+      value: 21930 # RS485 Control Mode = Enabled
+      set:
+        source: modbus
+        {{- include "modbus" . | indent 6 }}
+        register:
+          address: 42000 # RS485 Control Mode
+          type: writesingle
+          decode: uint16
+    - source: const
+      value: 2 # Force Charge/Discharge = Discharge
+      set:
+        source: modbus
+        {{- include "modbus" . | indent 6 }}
+        register:
+          address: 42010 # Force Charge/Discharge
+          type: writesingle
+          decode: uint16
+    - source: modbus
+      {{- include "modbus" . | indent 4 }}
+      register:
+        address: 42021 # Forcible Discharge Power
+        type: writesingle
+        decode: uint16
   {{- include "battery-params" . }}
