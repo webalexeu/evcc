@@ -89,6 +89,13 @@ type BatteryController interface {
 	SetBatteryMode(BatteryMode) error
 }
 
+// BatteryPowerController optionally allows active, continuous control of battery
+// charge/discharge power in watts, as opposed to the discrete modes of BatteryController
+type BatteryPowerController interface {
+	SetBatteryChargePower(watts float64) error
+	SetBatteryDischargePower(watts float64) error
+}
+
 // Charger provides current charging status and enable/disable charging
 type Charger interface {
 	ChargeState
