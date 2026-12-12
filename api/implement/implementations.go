@@ -56,6 +56,26 @@ func (i *iBatteryController) SetBatteryMode(p0 api.BatteryMode) error {
 	return i.batteryController1(p0)
 }
 
+func BatteryPowerController(batteryPowerController0 func(float64) error, batteryPowerController1 func(float64) error) api.BatteryPowerController {
+	if batteryPowerController0 == nil || batteryPowerController1 == nil {
+		return nil
+	}
+	return &iBatteryPowerController{batteryPowerController0, batteryPowerController1}
+}
+
+type iBatteryPowerController struct {
+	batteryPowerController0 func(float64) error
+	batteryPowerController1 func(float64) error
+}
+
+func (i *iBatteryPowerController) SetBatteryChargePower(p0 float64) error {
+	return i.batteryPowerController0(p0)
+}
+
+func (i *iBatteryPowerController) SetBatteryDischargePower(p0 float64) error {
+	return i.batteryPowerController1(p0)
+}
+
 func BatteryPowerLimiter(batteryPowerLimiter0 func() (float64, float64, error)) api.BatteryPowerLimiter {
 	if batteryPowerLimiter0 == nil {
 		return nil

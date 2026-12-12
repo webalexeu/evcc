@@ -36,6 +36,8 @@ func NewConfigurableFromConfig(ctx context.Context, other map[string]any) (api.M
 		LimitSoc              *plugin.Config // optional
 		BatteryMode           *plugin.Config // optional
 		BatteryModes          []string       // optional, modes supported by batteryMode if it cannot report them itself
+		ChargePower           *plugin.Config // optional, continuous charge power setter in W
+		DischargePower        *plugin.Config // optional, continuous discharge power setter in W
 	}
 
 	if err := util.DecodeOther(other, &cc); err != nil {
@@ -139,6 +141,24 @@ func NewConfigurableFromConfig(ctx context.Context, other map[string]any) (api.M
 
 		case limitController != nil:
 			implement.Has(m, implement.BatteryController(batteryModesSocLimit, limitController))
+		}
+
+		switch {
+		case cc.ChargePower != nil && cc.DischargePower != nil:
+			chargeS, err := cc.ChargePower.FloatSetter(ctx, "chargePower")
+			if err != nil {
+				return nil, fmt.Errorf("battery charge power: %w", err)
+			}
+
+			dischargeS, err := cc.DischargePower.FloatSetter(ctx, "dischargePower")
+			if err != nil {
+				return nil, fmt.Errorf("battery discharge power: %w", err)
+			}
+
+			implement.Has(m, implement.BatteryPowerController(chargeS, dischargeS))
+
+		case cc.ChargePower != nil || cc.DischargePower != nil:
+			return nil, errors.New("battery power control: chargePower and dischargePower must both be configured")
 		}
 
 		return m, nil

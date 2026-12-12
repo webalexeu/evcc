@@ -206,6 +206,41 @@ func TestConfigurableBatteryModes(t *testing.T) {
 	}
 }
 
+func TestConfigurableBatteryPowerController(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		conf     string
+		wantCtrl bool
+		wantErr  bool
+	}{
+		{"both configured", "chargePower: {source: sleep, duration: 0s}\ndischargePower: {source: sleep, duration: 0s}\n", true, false},
+		{"neither configured", "", false, false},
+		{"charge only", "chargePower: {source: sleep, duration: 0s}\n", false, true},
+		{"discharge only", "dischargePower: {source: sleep, duration: 0s}\n", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			conf := "power: {source: const, value: 0}\nsoc: {source: const, value: 50}\n" + tc.conf
+
+			var other map[string]any
+			require.NoError(t, yaml.Unmarshal([]byte(conf), &other))
+
+			m, err := NewConfigurableFromConfig(context.TODO(), other)
+			if tc.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+
+			ctrl, ok := api.Cap[api.BatteryPowerController](m)
+			require.Equal(t, tc.wantCtrl, ok)
+			if ok {
+				require.NoError(t, ctrl.SetBatteryChargePower(1000))
+				require.NoError(t, ctrl.SetBatteryDischargePower(500))
+			}
+		})
+	}
+}
+
 func TestBatterySocLimits(t *testing.T) {
 	other := map[string]any{
 		"minsoc": 1,
